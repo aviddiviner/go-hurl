@@ -263,7 +263,7 @@ func TestParseArgsInfo(t *testing.T) {
 		t.Errorf("got %v", err)
 	}
 	_, err = Parse([]string{"hurl", "--version"}, ctx, envVars)
-	if e, ok := err.(OptionsErrorDisplayVersion); !ok || !strings.HasPrefix(e.Message, "hurl 8.1.0 (go-hurl 0.1.0) go") ||
+	if e, ok := err.(OptionsErrorDisplayVersion); !ok || !strings.HasPrefix(e.Message, "hurl 8.1.0 (go-hurl 0.2.0) go") ||
 		!strings.Contains(e.Message, "\nFeatures (net/http): ") || !strings.HasSuffix(e.Message, "\n") {
 		t.Errorf("got %v", err)
 	}

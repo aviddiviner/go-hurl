@@ -240,7 +240,7 @@ func TestExecuteHello(t *testing.T) {
 		t.Error("certificate on plain http")
 	}
 	lines := bodyLines(call)
-	for _, want := range []string{"GET /hello", "Accept: */*", "User-Agent: hurl/8.1.0 go-hurl/0.1.0"} {
+	for _, want := range []string{"GET /hello", "Accept: */*", "User-Agent: hurl/8.1.0 go-hurl/0.2.0"} {
 		if !hasLine(lines, want) {
 			t.Errorf("missing %q in %q", want, lines)
 		}

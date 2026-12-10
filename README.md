@@ -6,10 +6,10 @@ go-hurl targets **Hurl 8.1.0**. It is an independent port and is not affiliated 
 
 ## Install
 
-Prebuilt binaries are on the [releases page](https://github.com/aviddiviner/go-hurl/releases), packaged like upstream Hurl's: `hurl-<version>-<target>.tar.gz` (with `hurl-<version>-<target>/bin/hurl` and `hurlfmt` inside) plus a `.sha256` for each, for `x86_64`/`aarch64` `unknown-linux-gnu` and `apple-darwin`, and `x86_64-pc-windows-msvc` (zip). Release tags have a `v` prefix (`v0.1.0`), while archive names don't:
+Prebuilt binaries are on the [releases page](https://github.com/aviddiviner/go-hurl/releases), packaged like upstream Hurl's: `hurl-<version>-<target>.tar.gz` (with `hurl-<version>-<target>/bin/hurl` and `hurlfmt` inside) plus a `.sha256` for each, for `x86_64`/`aarch64` `unknown-linux-gnu` and `apple-darwin`, and `x86_64-pc-windows-msvc` (zip). Release tags have a `v` prefix (`v0.2.0`), while archive names don't:
 
 ```sh
-VERSION=0.1.0 target=x86_64-unknown-linux-gnu
+VERSION=0.2.0 target=x86_64-unknown-linux-gnu
 curl -sSfLO "https://github.com/aviddiviner/go-hurl/releases/download/v$VERSION/hurl-$VERSION-$target.tar.gz"
 ```
 
@@ -39,7 +39,7 @@ jsonpath "$.status" == "ok"
 hurl --test health.hurl
 ```
 
-`hurl --version` prints the targeted Hurl version first (`hurl 8.1.0 (go-hurl 0.1.0) ...`), and the default User-Agent is `hurl/8.1.0 go-hurl/0.1.0`.
+`hurl --version` prints the targeted Hurl version first (`hurl 8.1.0 (go-hurl 0.2.0) ...`), and the default User-Agent is `hurl/8.1.0 go-hurl/0.2.0`.
 
 ## As a library
 

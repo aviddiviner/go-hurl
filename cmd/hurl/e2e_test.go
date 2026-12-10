@@ -266,7 +266,7 @@ func TestE2E(t *testing.T) {
 		check(t, hurl(t, dir, "--help"), exitOK, strings.Replace(string(want), "Usage: hurl ", "Usage: "+binName+" ", 1))
 		r := hurl(t, dir, "--version")
 		check(t, r, exitOK, "*")
-		if !strings.HasPrefix(r.stdout, "hurl 8.1.0 (go-hurl 0.1.0) "+runtime.Version()+" "+runtime.GOOS+"/"+runtime.GOARCH+"\n") {
+		if !strings.HasPrefix(r.stdout, "hurl 8.1.0 (go-hurl 0.2.0) "+runtime.Version()+" "+runtime.GOOS+"/"+runtime.GOARCH+"\n") {
 			t.Errorf("version: %q", r.stdout)
 		}
 	})
