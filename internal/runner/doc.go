@@ -48,7 +48,9 @@
 //
 //   - Run (runner::run) parses and runs a file with immediate output;
 //     RunEntries (run_entries) runs parsed entries with a given stdout,
-//     logger and optional EventListener (used by the parallel runner).
+//     logger and optional EventListener (used by the parallel runner). Both
+//     take a context, which Hurl doesn't have: cancelling it aborts the
+//     request in flight (a libcurl error 42) and stops the run.
 //   - RunnerOptions is built with DefaultRunnerOptions plus field
 //     assignments (no builder). Option<String> fields are empty strings,
 //     Option<Count> fields are nil ast.Count, FromEntry/ToEntry are 0 when

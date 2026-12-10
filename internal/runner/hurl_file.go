@@ -2,6 +2,7 @@ package runner
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"slices"
 	"strconv"
@@ -24,7 +25,7 @@ import (
 // source, used when displaying errors.
 //
 // Standard output and standard error are written immediately.
-func Run(content string, filename *input.Input, options RunnerOptions, variables *VariableSet, loggerOptions logger.LoggerOptions) (*HurlResult, error) {
+func Run(ctx context.Context, content string, filename *input.Input, options RunnerOptions, variables *VariableSet, loggerOptions logger.LoggerOptions) (*HurlResult, error) {
 	stdout := term.NewStdout(term.WriteModeImmediate)
 	stderr := term.NewStderr(term.WriteModeImmediate)
 	l := logger.New(loggerOptions, stderr, variables.Secrets())
@@ -36,7 +37,7 @@ func Run(content string, filename *input.Input, options RunnerOptions, variables
 		return nil, perr
 	}
 
-	result := RunEntries(hurlFile.Entries, content, filename, options, variables, stdout, nil, l)
+	result := RunEntries(ctx, hurlFile.Entries, content, filename, options, variables, stdout, nil, l)
 	if result.Success && len(result.Entries) == 0 {
 		l.Warning("No entry have been executed for file " + inputName(filename))
 	}
@@ -53,7 +54,10 @@ func inputName(filename *input.Input) string {
 // RunEntries runs a list of entries and returns the result. content is the
 // source of the entries, used to display rich errors. listener, if not nil,
 // is notified of each entry run (for the progress bar in --test mode).
-func RunEntries(entries []ast.Entry, content string, filename *input.Input, options RunnerOptions, variables *VariableSet, stdout *term.Stdout, listener EventListener, l *logger.Logger) HurlResult {
+//
+// Cancelling ctx aborts the request in flight: its entry fails, and the run
+// stops there, even with ContinueOnError.
+func RunEntries(ctx context.Context, entries []ast.Entry, content string, filename *input.Input, options RunnerOptions, variables *VariableSet, stdout *term.Stdout, listener EventListener, l *logger.Logger) HurlResult {
 	if len(entries) == 0 {
 		return HurlResult{Success: true, Variables: variables.Clone(), CookieStore: httpclient.NewCookieStore()}
 	}
@@ -129,14 +133,14 @@ func RunEntries(entries []ast.Entry, content string, filename *input.Input, opti
 		if delay := entryOpts.Delay.Milliseconds(); delay > 0 {
 			l.Debug("")
 			l.DebugImportant(fmt.Sprintf("Delay entry %d (pause %d ms)", current, delay))
-			time.Sleep(entryOpts.Delay)
+			sleep(ctx, entryOpts.Delay)
 		}
 
-		entryResults := runRequest(entry, index, ast.NewIndex(last), content, filename, client, entryOpts, variables, stdout, listener, l)
+		entryResults := runRequest(ctx, entry, index, ast.NewIndex(last), content, filename, client, entryOpts, variables, stdout, listener, l)
 		hasError := len(entryResults[len(entryResults)-1].Errors) > 0
 		results = append(results, entryResults...)
 
-		if !options.ContinueOnError && hasError {
+		if hasError && (!options.ContinueOnError || ctx.Err() != nil) {
 			break
 		}
 
@@ -169,12 +173,12 @@ func RunEntries(entries []ast.Entry, content string, filename *input.Input, opti
 
 // runRequest runs an entry, retrying it on errors until there are none or
 // the maximum retry count is reached. It returns the results of each try.
-func runRequest(entry *ast.Entry, current, last ast.Index, content string, filename *input.Input, client *httpclient.Client, options RunnerOptions, variables *VariableSet, stdout *term.Stdout, listener EventListener, l *logger.Logger) []EntryResult {
+func runRequest(ctx context.Context, entry *ast.Entry, current, last ast.Index, content string, filename *input.Input, client *httpclient.Client, options RunnerOptions, variables *VariableSet, stdout *term.Stdout, listener EventListener, l *logger.Logger) []EntryResult {
 	var results []EntryResult
 	retryCount := 0
 
 	for {
-		result := runEntry(entry, current, client, variables, options, l)
+		result := runEntry(ctx, entry, current, client, variables, options, l)
 		hasError := len(result.Errors) > 0
 
 		// The retry threshold can only be reached with a finite number of
@@ -190,8 +194,8 @@ func runRequest(entry *ast.Entry, current, last ast.Index, content string, filen
 			l.Debug("")
 		}
 
-		// Output errors are not retried.
-		retry := options.Retry != nil && !retryMaxReached && hasError
+		// Output errors are not retried, and neither is a cancelled run.
+		retry := options.Retry != nil && !retryMaxReached && hasError && ctx.Err() == nil
 
 		// The response body is written when --output is set on the entry and
 		// there is no error, or when --fail-with-body is set, there are
@@ -239,11 +243,21 @@ func runRequest(entry *ast.Entry, current, last ast.Index, content string, filen
 			listener.OnEntryRunning(current, last, retryCount)
 		}
 
-		time.Sleep(options.RetryInterval)
+		sleep(ctx, options.RetryInterval)
 
 		logRunEntry(current, l)
 	}
 	return results
+}
+
+// sleep waits for d, or until ctx is done.
+func sleep(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+	case <-ctx.Done():
+	}
 }
 
 // writeEntryResponse writes the response of an entry to output, appending

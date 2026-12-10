@@ -1,6 +1,7 @@
 package parallel
 
 import (
+	"context"
 	"fmt"
 
 	"github.com/aviddiviner/go-hurl/ast"
@@ -112,7 +113,7 @@ func (w *worker) runJob(job Job) bool {
 		return false
 	}
 	filename := job.Filename
-	result := runner.RunEntries(hurlFile.Entries, content, &filename, job.RunnerOptions, job.Variables, stdout, progress, l)
+	result := runner.RunEntries(context.Background(), hurlFile.Entries, content, &filename, job.RunnerOptions, job.Variables, stdout, progress, l)
 	if result.Success && len(result.Entries) == 0 {
 		l.Warning(fmt.Sprintf("No entry have been executed for file %s", job.Filename))
 	}

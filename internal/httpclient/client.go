@@ -46,8 +46,8 @@ func (c *Client) Close() {
 }
 
 // ExecuteWithRedirect executes spec, optionally follows redirections, and
-// returns the list of calls.
-func (c *Client) ExecuteWithRedirect(spec RequestSpec, options ClientOptions, l *logger.Logger) ([]Call, HttpError) {
+// returns the list of calls. Cancelling ctx aborts the transfer.
+func (c *Client) ExecuteWithRedirect(ctx context.Context, spec RequestSpec, options ClientOptions, l *logger.Logger) ([]Call, HttpError) {
 	var calls []Call
 	originalUrl := spec.Url
 
@@ -62,7 +62,7 @@ func (c *Client) ExecuteWithRedirect(spec RequestSpec, options ClientOptions, l 
 
 	redirectCount := 0
 	for {
-		call, err := c.Execute(spec, options, l)
+		call, err := c.Execute(ctx, spec, options, l)
 		if err != nil {
 			return nil, err
 		}
@@ -157,8 +157,9 @@ func checkSupported(o ClientOptions) HttpError {
 	return nil
 }
 
-// Execute executes spec, without following redirections.
-func (c *Client) Execute(spec RequestSpec, o ClientOptions, l *logger.Logger) (*Call, HttpError) {
+// Execute executes spec, without following redirections. Cancelling ctx
+// aborts the transfer.
+func (c *Client) Execute(ctx context.Context, spec RequestSpec, o ClientOptions, l *logger.Logger) (*Call, HttpError) {
 	if err := checkSupported(o); err != nil {
 		return nil, err
 	}
@@ -214,15 +215,24 @@ func (c *Client) Execute(spec RequestSpec, o ClientOptions, l *logger.Logger) (*
 		}
 	}
 
-	ctx := context.Background()
+	reqCtx := ctx
 	if o.Timeout > 0 {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, o.Timeout)
+		reqCtx, cancel = context.WithTimeout(reqCtx, o.Timeout)
 		defer cancel()
 	}
-	ctx = context.WithValue(ctx, traceKey{}, tr)
-	ctx = httptrace.WithClientTrace(ctx, tr.clientTrace())
-	req = req.WithContext(ctx)
+	reqCtx = context.WithValue(reqCtx, traceKey{}, tr)
+	reqCtx = httptrace.WithClientTrace(reqCtx, tr.clientTrace())
+	req = req.WithContext(reqCtx)
+
+	// A transfer stopped by the caller is reported as such (libcurl's
+	// CURLE_ABORTED_BY_CALLBACK), and not as a timeout of the request.
+	transferError := func(err error, received int64) HttpError {
+		if cause := ctx.Err(); cause != nil {
+			return HttpErrorLibcurl{Code: 42, Detail: "Operation was aborted: " + cause.Error()}
+		}
+		return mapTransferError(err, req, start, received)
+	}
 
 	client := &http.Client{
 		Transport:     transport,
@@ -232,7 +242,7 @@ func (c *Client) Execute(spec RequestSpec, o ClientOptions, l *logger.Logger) (*
 
 	requestHeaders := c.replayRequestLog(tr, req, proxyUrl, body, hasBodyData, veryVerbose, l)
 	if doErr != nil {
-		return nil, mapTransferError(doErr, req, start, 0)
+		return nil, transferError(doErr, 0)
 	}
 	defer resp.Body.Close()
 
@@ -248,7 +258,7 @@ func (c *Client) Execute(spec RequestSpec, o ClientOptions, l *logger.Logger) (*
 
 	responseBody, received, readErr := readBody(resp, o)
 	if readErr != nil {
-		return nil, mapTransferError(readErr, req, start, received)
+		return nil, transferError(readErr, received)
 	}
 	duration := time.Since(start)
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 
@@ -51,7 +52,7 @@ func runSeq(files []input.Input, currentDir string, opts *cli.CliOptions) ([]*hu
 
 		// The run can only fail on a parsing error, which has already been
 		// displayed.
-		result, err := runner.Run(content, &filename, runnerOptions, variables, loggerOptions)
+		result, err := runner.Run(context.Background(), content, &filename, runnerOptions, variables, loggerOptions)
 		if err != nil {
 			return nil, cli.CliErrorParsing{}
 		}

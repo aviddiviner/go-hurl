@@ -3,6 +3,7 @@ package httpclient
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -202,7 +203,7 @@ func newServer(t *testing.T) *httptest.Server {
 
 func execute(t *testing.T, c *Client, spec RequestSpec, o ClientOptions) *Call {
 	t.Helper()
-	call, err := c.Execute(spec, o, newBufferedLogger(0))
+	call, err := c.Execute(context.Background(), spec, o, newBufferedLogger(0))
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}
@@ -271,7 +272,7 @@ func TestVerboseOutput(t *testing.T) {
 	o.Verbosity = logger.VerbosityVeryVerbose
 	spec := newSpec(t, "POST", s.URL+"/hello")
 	spec.Body = BodyText{Value: "Hello"}
-	if _, err := NewClient().Execute(spec, o, l); err != nil {
+	if _, err := NewClient().Execute(context.Background(), spec, o, l); err != nil {
 		t.Fatal(err)
 	}
 	host := strings.TrimPrefix(s.URL, "http://")
@@ -410,7 +411,7 @@ func TestRedirects(t *testing.T) {
 	l := newBufferedLogger(0)
 
 	o := DefaultClientOptions()
-	calls, err := c.ExecuteWithRedirect(newSpec(t, "GET", s.URL+"/redirect/302"), o, l)
+	calls, err := c.ExecuteWithRedirect(context.Background(), newSpec(t, "GET", s.URL+"/redirect/302"), o, l)
 	if err != nil || len(calls) != 1 || calls[0].Response.Status != 302 {
 		t.Fatalf("no follow: %v %v", calls, err)
 	}
@@ -418,7 +419,7 @@ func TestRedirects(t *testing.T) {
 	o.FollowLocation = FollowLocation{Follow: true}
 	spec := newSpec(t, "POST", s.URL+"/redirect/301")
 	spec.Body = BodyText{Value: "data"}
-	calls, err = c.ExecuteWithRedirect(spec, o, l)
+	calls, err = c.ExecuteWithRedirect(context.Background(), spec, o, l)
 	if err != nil || len(calls) != 2 {
 		t.Fatalf("301: %v %v", calls, err)
 	}
@@ -426,13 +427,13 @@ func TestRedirects(t *testing.T) {
 		t.Errorf("301 redirect: %s %s %q", calls[1].Request.Method, calls[1].Request.Url, calls[1].Request.Body)
 	}
 
-	calls, err = c.ExecuteWithRedirect(spec.withUrl(t, s.URL+"/redirect/307"), o, l)
+	calls, err = c.ExecuteWithRedirect(context.Background(), spec.withUrl(t, s.URL+"/redirect/307"), o, l)
 	if err != nil || len(calls) != 2 || calls[1].Request.Method != "POST" || string(calls[1].Request.Body) != "data" {
 		t.Fatalf("307: %v %v", calls, err)
 	}
 
 	o.MaxRedirect = ast.CountFinite{Value: 3}
-	_, err = c.ExecuteWithRedirect(newSpec(t, "GET", s.URL+"/redirect-loop"), o, l)
+	_, err = c.ExecuteWithRedirect(context.Background(), newSpec(t, "GET", s.URL+"/redirect-loop"), o, l)
 	if err != (HttpErrorTooManyRedirect{}) {
 		t.Errorf("loop: %v", err)
 	}
@@ -458,7 +459,7 @@ func TestRedirectCredentials(t *testing.T) {
 	o := DefaultClientOptions()
 	o.FollowLocation = FollowLocation{Follow: true}
 
-	calls, err := NewClient().ExecuteWithRedirect(spec, o, newBufferedLogger(0))
+	calls, err := NewClient().ExecuteWithRedirect(context.Background(), spec, o, newBufferedLogger(0))
 	if err != nil || len(calls) != 2 {
 		t.Fatal(calls, err)
 	}
@@ -468,7 +469,7 @@ func TestRedirectCredentials(t *testing.T) {
 	}
 
 	o.FollowLocation.Forwarding = AllHosts
-	calls, err = NewClient().ExecuteWithRedirect(spec, o, newBufferedLogger(0))
+	calls, err = NewClient().ExecuteWithRedirect(context.Background(), spec, o, newBufferedLogger(0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -548,7 +549,7 @@ func TestTimeout(t *testing.T) {
 	s := newServer(t)
 	o := DefaultClientOptions()
 	o.Timeout = 100 * time.Millisecond
-	_, err := NewClient().Execute(newSpec(t, "GET", s.URL+"/slow"), o, newBufferedLogger(0))
+	_, err := NewClient().Execute(context.Background(), newSpec(t, "GET", s.URL+"/slow"), o, newBufferedLogger(0))
 	e, ok := err.(HttpErrorLibcurl)
 	if !ok || e.Code != 28 || !strings.HasPrefix(e.Detail, "Operation timed out after ") || !strings.HasSuffix(e.Detail, " milliseconds with 0 bytes received") {
 		t.Errorf("got %v", err)
@@ -558,11 +559,33 @@ func TestTimeout(t *testing.T) {
 	}
 }
 
+func TestCancel(t *testing.T) {
+	s := newServer(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start := time.Now()
+	_, err := NewClient().Execute(ctx, newSpec(t, "GET", s.URL+"/slow"), DefaultClientOptions(), newBufferedLogger(0))
+	if err != (HttpErrorLibcurl{Code: 42, Detail: "Operation was aborted: context canceled"}) {
+		t.Errorf("got %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("cancelled after %v", elapsed)
+	}
+
+	// The deadline of the caller is not the timeout of the request.
+	ctx, cancel = context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	_, err = NewClient().Execute(ctx, newSpec(t, "GET", s.URL+"/slow"), DefaultClientOptions(), newBufferedLogger(0))
+	if err != (HttpErrorLibcurl{Code: 42, Detail: "Operation was aborted: context deadline exceeded"}) {
+		t.Errorf("got %v", err)
+	}
+}
+
 func TestConnectionErrors(t *testing.T) {
 	ln, _ := net.Listen("tcp", "127.0.0.1:0")
 	addr := ln.Addr().String()
 	ln.Close()
-	_, err := NewClient().Execute(newSpec(t, "GET", "http://"+addr+"/"), DefaultClientOptions(), newBufferedLogger(0))
+	_, err := NewClient().Execute(context.Background(), newSpec(t, "GET", "http://"+addr+"/"), DefaultClientOptions(), newBufferedLogger(0))
 	e, ok := err.(HttpErrorLibcurl)
 	_, port, _ := net.SplitHostPort(addr)
 	if !ok || e.Code != 7 || !strings.HasPrefix(e.Detail, "Failed to connect to 127.0.0.1 port "+port+" after ") || !strings.HasSuffix(e.Detail, "Couldn't connect to server") {
@@ -572,12 +595,12 @@ func TestConnectionErrors(t *testing.T) {
 	o := DefaultClientOptions()
 	o.Resolves = []string{"unknown.invalid:80:127.0.0.1"}
 	o.IpResolve = IpResolveIpV6
-	_, err = NewClient().Execute(newSpec(t, "GET", "http://unknown.invalid/"), o, newBufferedLogger(0))
+	_, err = NewClient().Execute(context.Background(), newSpec(t, "GET", "http://unknown.invalid/"), o, newBufferedLogger(0))
 	if e, ok := err.(HttpErrorLibcurl); !ok || e.Code != 6 || e.Detail != "Could not resolve host: unknown.invalid" {
 		t.Errorf("got %v", err)
 	}
 
-	_, err = NewClient().Execute(newSpec(t, "GET", "http://"+addr+"/x'; touch foo; : '"), DefaultClientOptions(), newBufferedLogger(0))
+	_, err = NewClient().Execute(context.Background(), newSpec(t, "GET", "http://"+addr+"/x'; touch foo; : '"), DefaultClientOptions(), newBufferedLogger(0))
 	if e, ok := err.(HttpErrorLibcurl); !ok || e.Code != 3 {
 		t.Errorf("got %v", err)
 	}
@@ -604,7 +627,7 @@ func TestMaxFilesize(t *testing.T) {
 	o.MaxFilesize = &max
 	execute(t, NewClient(), newSpec(t, "GET", s.URL+"/bytes/100"), o)
 	for _, path := range []string{"/bytes/101", "/bytes/5000?chunked=1"} {
-		_, err := NewClient().Execute(newSpec(t, "GET", s.URL+path), o, newBufferedLogger(0))
+		_, err := NewClient().Execute(context.Background(), newSpec(t, "GET", s.URL+path), o, newBufferedLogger(0))
 		if err != (HttpErrorLibcurl{Code: 63, Detail: "Maximum file size exceeded"}) {
 			t.Errorf("%s: got %v", path, err)
 		}
@@ -667,7 +690,7 @@ func TestNetrc(t *testing.T) {
 		t.Errorf("%q", bodyLines(call))
 	}
 	o.NetrcFile = filepath.Join(t.TempDir(), "missing")
-	if _, err := NewClient().Execute(newSpec(t, "GET", s.URL+"/netrc"), o, newBufferedLogger(0)); err == nil {
+	if _, err := NewClient().Execute(context.Background(), newSpec(t, "GET", s.URL+"/netrc"), o, newBufferedLogger(0)); err == nil {
 		t.Error("missing required netrc file should fail")
 	}
 }
@@ -685,7 +708,7 @@ func TestProxy(t *testing.T) {
 	o.ProxyHeaders = NewHeaderVec(NewHeader("X-Proxy", "yes"))
 	l := newBufferedLogger(logger.VerbosityVerbose)
 	o.Verbosity = logger.VerbosityVerbose
-	call, err := NewClient().Execute(newSpec(t, "GET", "http://example.test/proxy"), o, l)
+	call, err := NewClient().Execute(context.Background(), newSpec(t, "GET", "http://example.test/proxy"), o, l)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -734,7 +757,7 @@ func TestProxyTunnel(t *testing.T) {
 	spec := newSpec(t, "GET", target.URL+"/hello")
 	spec.Headers = NewHeaderVec(NewHeader("X-To-Server", "to-server"))
 	l := newBufferedLogger(logger.VerbosityVerbose)
-	call, err := NewClient().Execute(spec, o, l)
+	call, err := NewClient().Execute(context.Background(), spec, o, l)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -753,7 +776,7 @@ func TestProxyTunnel(t *testing.T) {
 
 	t.Setenv("no_proxy", "127.0.0.1")
 	connectLine = ""
-	if _, err := NewClient().Execute(spec, o, newBufferedLogger(0)); err != nil {
+	if _, err := NewClient().Execute(context.Background(), spec, o, newBufferedLogger(0)); err != nil {
 		t.Fatal(err)
 	}
 	if connectLine != "" {
@@ -777,7 +800,7 @@ func TestUnsupportedFeatures(t *testing.T) {
 	for _, tt := range tests {
 		o := DefaultClientOptions()
 		tt.set(&o)
-		_, err := NewClient().Execute(newSpec(t, "GET", "http://localhost/"), o, newBufferedLogger(0))
+		_, err := NewClient().Execute(context.Background(), newSpec(t, "GET", "http://localhost/"), o, newBufferedLogger(0))
 		if err == nil || err.Message() != tt.want {
 			t.Errorf("got %v, want %q", err, tt.want)
 		}
@@ -814,7 +837,7 @@ func writeServerCert(t *testing.T, s *httptest.Server) string {
 func TestTLS(t *testing.T) {
 	s := newTLSServer(t, false, nil)
 
-	_, err := NewClient().Execute(newSpec(t, "GET", s.URL), DefaultClientOptions(), newBufferedLogger(0))
+	_, err := NewClient().Execute(context.Background(), newSpec(t, "GET", s.URL), DefaultClientOptions(), newBufferedLogger(0))
 	if e, ok := err.(HttpErrorLibcurl); !ok || e.Code != 60 {
 		t.Errorf("got %v", err)
 	}
@@ -844,7 +867,7 @@ func TestTLS(t *testing.T) {
 	o.PinnedPubKey = "sha256//" + base64.StdEncoding.EncodeToString(sum[:])
 	execute(t, NewClient(), newSpec(t, "GET", s.URL), o)
 	o.PinnedPubKey = "sha256//AAAA"
-	_, err = NewClient().Execute(newSpec(t, "GET", s.URL), o, newBufferedLogger(0))
+	_, err = NewClient().Execute(context.Background(), newSpec(t, "GET", s.URL), o, newBufferedLogger(0))
 	if err != (HttpErrorLibcurl{Code: 90, Detail: "SSL: public key does not match pinned public key"}) {
 		t.Errorf("got %v", err)
 	}
@@ -861,7 +884,7 @@ func TestHTTP2(t *testing.T) {
 	o.Insecure = true
 	l := newBufferedLogger(logger.VerbosityVeryVerbose)
 	o.Verbosity = logger.VerbosityVeryVerbose
-	call, err := NewClient().Execute(newSpec(t, "GET", s.URL+"/h2"), o, l)
+	call, err := NewClient().Execute(context.Background(), newSpec(t, "GET", s.URL+"/h2"), o, l)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -928,7 +951,7 @@ func TestClientCertificate(t *testing.T) {
 	encrypted := filepath.Join(dir, "encrypted.pem")
 	os.WriteFile(encrypted, pem.EncodeToMemory(&pem.Block{Type: "ENCRYPTED PRIVATE KEY", Bytes: []byte{0}}), 0o644)
 	o.ClientKeyFile = encrypted
-	_, err := NewClient().Execute(newSpec(t, "GET", s.URL), o, newBufferedLogger(0))
+	_, err := NewClient().Execute(context.Background(), newSpec(t, "GET", s.URL), o, newBufferedLogger(0))
 	if err != (HttpErrorUnsupportedFeature{Feature: "Encrypted client key"}) {
 		t.Errorf("got %v", err)
 	}
@@ -953,7 +976,7 @@ func TestAllowReuse(t *testing.T) {
 	}
 	o.AllowReuse = false
 	l := newBufferedLogger(logger.VerbosityVerbose)
-	if _, err := c.Execute(newSpec(t, "GET", s.URL), o, l); err != nil {
+	if _, err := c.Execute(context.Background(), newSpec(t, "GET", s.URL), o, l); err != nil {
 		t.Fatal(err)
 	}
 	if n := conns.Load(); n != 2 {

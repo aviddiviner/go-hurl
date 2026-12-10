@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"context"
+
 	"github.com/aviddiviner/go-hurl/ast"
 	"github.com/aviddiviner/go-hurl/internal/httpclient"
 	"github.com/aviddiviner/go-hurl/internal/logger"
@@ -10,7 +12,7 @@ import (
 // runEntry runs an entry with client and returns its result. The Calls of
 // the result hold every step of the redirections, if the client follows
 // them. variables are used to render values and are updated by captures.
-func runEntry(entry *ast.Entry, entryIndex ast.Index, client *httpclient.Client, variables *VariableSet, options RunnerOptions, l *logger.Logger) EntryResult {
+func runEntry(ctx context.Context, entry *ast.Entry, entryIndex ast.Index, client *httpclient.Client, variables *VariableSet, options RunnerOptions, l *logger.Logger) EntryResult {
 	sourceInfo := entry.SourceInfo()
 	contextDir := options.ContextDir
 	result := newEntryResult(entryIndex, sourceInfo)
@@ -56,7 +58,7 @@ func runEntry(entry *ast.Entry, entryIndex ast.Index, client *httpclient.Client,
 		logRequest(client, result.CurlCmd, spec, l)
 	}
 
-	calls, herr := client.ExecuteWithRedirect(spec, clientOptions, l)
+	calls, herr := client.ExecuteWithRedirect(ctx, spec, clientOptions, l)
 	if herr != nil {
 		si := ast.SourceInfo{Start: entry.Request.URL.SourceInfo.Start, End: entry.Request.URL.SourceInfo.End}
 		result.Errors = []*RunnerError{NewRunnerError(si, RunnerErrorHTTP{Value: herr}, false)}

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"net/http"
@@ -9,8 +10,11 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/aviddiviner/go-hurl/internal/httpclient"
 	"github.com/aviddiviner/go-hurl/internal/input"
 	"github.com/aviddiviner/go-hurl/internal/logger"
 	"github.com/aviddiviner/go-hurl/internal/term"
@@ -22,6 +26,11 @@ import (
 // and returns the result and the standard error.
 func runHurl(t *testing.T, content, filename string, options RunnerOptions, variables *VariableSet) (HurlResult, string) {
 	t.Helper()
+	return runHurlContext(t, context.Background(), content, filename, options, variables)
+}
+
+func runHurlContext(t *testing.T, ctx context.Context, content, filename string, options RunnerOptions, variables *VariableSet) (HurlResult, string) {
+	t.Helper()
 	hurlFile, err := parser.ParseHurlFile(content)
 	if err != nil {
 		t.Fatalf("parse error: %v", err)
@@ -30,7 +39,7 @@ func runHurl(t *testing.T, content, filename string, options RunnerOptions, vari
 	stderr := term.NewStderr(term.WriteModeBuffered)
 	l := logger.New(logger.LoggerOptions{}, stderr, variables.Secrets())
 	in := input.New(filename)
-	result := RunEntries(hurlFile.Entries, content, &in, options, variables, stdout, nil, l)
+	result := RunEntries(ctx, hurlFile.Entries, content, &in, options, variables, stdout, nil, l)
 	return result, stderr.Buffer()
 }
 
@@ -235,6 +244,47 @@ func TestRunRetryAndRepeat(t *testing.T) {
 	}
 	if !reflect.DeepEqual(indexes, []int{1, 1, 1, 2, 2}) || len(result.Entries[0].Errors) != 1 || stderr != "" {
 		t.Errorf("indexes = %v, stderr = %q", indexes, stderr)
+	}
+}
+
+// A cancelled context aborts the request in flight and stops the run, even
+// when errors are retried or continued on.
+func TestRunCancelled(t *testing.T) {
+	var oks atomic.Int32
+	mux := http.NewServeMux()
+	mux.HandleFunc("/ok", func(w http.ResponseWriter, r *http.Request) { oks.Add(1) })
+	mux.HandleFunc("/slow", func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(2 * time.Second):
+		case <-r.Context().Done():
+		}
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	options := DefaultRunnerOptions()
+	options.ConnectsTo = []string{connectTo(srv, "cancel.test:80")}
+	options.ContinueOnError = true
+	content := "GET http://cancel.test/ok\nHTTP 200\n\nGET http://cancel.test/slow\n[Options]\nretry: 3\nretry-interval: 1\nHTTP 200\n\nGET http://cancel.test/ok\nHTTP 200\n"
+	aborted := RunnerErrorHTTP{Value: httpclient.HttpErrorLibcurl{Code: 42, Detail: "Operation was aborted: context canceled"}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	start := time.Now()
+	result, _ := runHurlContext(t, ctx, content, "cancel.hurl", options, NewVariableSet())
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("cancelled after %v", elapsed)
+	}
+	if result.Success || len(result.Entries) != 2 || oks.Load() != 1 {
+		t.Fatalf("result = %+v, %d requests on /ok", result, oks.Load())
+	}
+	if errs := result.Entries[1].Errors; len(result.Entries[0].Errors) != 0 || len(errs) != 1 || errs[0].Kind != aborted {
+		t.Errorf("errors = %v, %v", result.Entries[0].Errors, errs)
+	}
+
+	// A run can't succeed without running its entries.
+	result, _ = runHurlContext(t, ctx, content, "cancel.hurl", options, NewVariableSet())
+	if result.Success || len(result.Entries) != 1 || len(result.Entries[0].Errors) != 1 || result.Entries[0].Errors[0].Kind != aborted {
+		t.Errorf("result = %+v", result)
 	}
 }
 

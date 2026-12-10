@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -95,7 +96,7 @@ func TestRunEntryOutput(t *testing.T) {
 }
 
 func TestRunParseError(t *testing.T) {
-	result, err := Run("GET http://localhost\nHTTP 200\n[Asserts]\nfoo\n", nil, DefaultRunnerOptions(), NewVariableSet(), logger.LoggerOptions{})
+	result, err := Run(context.Background(), "GET http://localhost\nHTTP 200\n[Asserts]\nfoo\n", nil, DefaultRunnerOptions(), NewVariableSet(), logger.LoggerOptions{})
 	var perr *parser.ParseError
 	if result != nil || !errors.As(err, &perr) || perr.Description() != "Parsing method" {
 		t.Errorf("result = %v, err = %v", result, err)
@@ -103,7 +104,7 @@ func TestRunParseError(t *testing.T) {
 }
 
 func TestRunNoEntry(t *testing.T) {
-	result := RunEntries(nil, "", nil, DefaultRunnerOptions(), NewVariableSet(), term.NewStdout(term.WriteModeBuffered), nil, testLogger())
+	result := RunEntries(context.Background(), nil, "", nil, DefaultRunnerOptions(), NewVariableSet(), term.NewStdout(term.WriteModeBuffered), nil, testLogger())
 	if !result.Success || len(result.Entries) != 0 || result.CookieStore == nil || result.Variables == nil {
 		t.Errorf("result = %+v", result)
 	}
