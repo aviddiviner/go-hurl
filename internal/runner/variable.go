@@ -1,8 +1,12 @@
 package runner
 
 import (
+	"errors"
 	"maps"
 	"slices"
+	"strconv"
+	"strings"
+	"unicode"
 )
 
 // Visibility of a variable value.
@@ -24,6 +28,47 @@ type Variable struct {
 
 // IsSecret reports whether this variable is secret.
 func (v Variable) IsSecret() bool { return v.Visibility == VisibilitySecret }
+
+// ParseVariableValue infers the value of a variable from its text, as
+// --variable does: true is a boolean, 1 an integer, 1.5 a float, null is
+// null, and anything else a string, which can be double-quoted ("1" is the
+// string 1).
+func ParseVariableValue(s string) (Value, error) {
+	switch s {
+	case "true":
+		return NewBool(true), nil
+	case "false":
+		return NewBool(false), nil
+	case "null":
+		return ValueNull{}, nil
+	}
+	if n, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return NewInteger(n), nil
+	}
+	if allNumeric(s) {
+		return ValueNumber{Value: NumberBigInteger{Value: s}}, nil
+	}
+	if f, ok := ParseFloat(s); ok {
+		return NewFloat(f), nil
+	}
+	if rest, ok := strings.CutPrefix(s, `"`); ok {
+		if rest, ok := strings.CutSuffix(rest, `"`); ok {
+			return NewString(rest), nil
+		}
+		return nil, errors.New("Value should end with a double quote")
+	}
+	return NewString(s), nil
+}
+
+// allNumeric is Rust's s.chars().all(char::is_numeric) (true for "").
+func allNumeric(s string) bool {
+	for _, c := range s {
+		if !unicode.IsNumber(c) {
+			return false
+		}
+	}
+	return true
+}
 
 // VariableSet is a set of variables, either injected at the start of the
 // execution, or inserted during a run. The zero value is an empty set.

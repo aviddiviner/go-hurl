@@ -93,6 +93,10 @@ func TestParseVariableValue(t *testing.T) {
 		{`"123"`, typeInferred, runner.NewString("123")},
 		{`"123"`, typeString, runner.NewString(`"123"`)},
 		{"null", typeInferred, runner.ValueNull{}},
+		{"+5", typeInferred, runner.NewInteger(5)},
+		{"1_000", typeInferred, runner.NewString("1_000")},
+		{"0x10", typeInferred, runner.NewString("0x10")},
+		{"9223372036854775808", typeInferred, runner.ValueNumber{Value: runner.NumberBigInteger{Value: "9223372036854775808"}}},
 	}
 	for _, tt := range tests {
 		got, err := parseVariableValue(tt.s, tt.kind)
