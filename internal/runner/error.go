@@ -213,19 +213,23 @@ func (e *RunnerError) Fixme(content []string) text.StyledString {
 		}
 		return message
 	}
-	if k, ok := e.Kind.(RunnerErrorAssertFailure); ok {
+	if _, ok := e.Kind.(RunnerErrorAssertFailure); ok {
+		return colorRedMultilineString(e.Detail())
+	}
+	message := sourceerr.AddCarets(e.Detail(), e.sourceInfo, content)
+	return colorRedMultilineString(message)
+}
+
+// Detail returns what went wrong: the text of Fixme, without carets and
+// colors. It's empty for body diff errors.
+func (e *RunnerError) Detail() string {
+	switch k := e.Kind.(type) {
+	case RunnerErrorAssertFailure:
 		additional := ""
 		if k.TypeMismatch {
 			additional = "\n   >>> types between actual and expected are not consistent"
 		}
-		return colorRedMultilineString(fmt.Sprintf("   actual:   %s\n   expected: %s%s", k.Actual, k.Expected, additional))
-	}
-	message := sourceerr.AddCarets(e.fixmeMessage(), e.sourceInfo, content)
-	return colorRedMultilineString(message)
-}
-
-func (e *RunnerError) fixmeMessage() string {
-	switch k := e.Kind.(type) {
+		return fmt.Sprintf("   actual:   %s\n   expected: %s%s", k.Actual, k.Expected, additional)
 	case RunnerErrorAssertBodyValueError:
 		return "actual value is <" + k.Actual + ">"
 	case RunnerErrorAssertHeaderValueError:

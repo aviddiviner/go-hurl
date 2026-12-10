@@ -41,6 +41,28 @@ hurl --test health.hurl
 
 `hurl --version` prints the targeted Hurl version first (`hurl 8.1.0 (go-hurl 0.1.0) ...`), and the default User-Agent is `hurl/8.1.0 go-hurl/0.1.0`.
 
+## As a library
+
+The module root is a small Go API over the same runner, for running Hurl files in-process:
+
+```go
+import hurl "github.com/aviddiviner/go-hurl"
+
+res, err := hurl.Run(ctx, src, hurl.Options{
+	Variables:       map[string]string{"host": "https://example.org"},
+	Secrets:         map[string]string{"token": token},
+	ContinueOnError: true,
+})
+if err != nil {
+	return err // src isn't a valid Hurl file: a *hurl.ParseError
+}
+for _, e := range res.Entries {
+	// e.Response.StatusCode, e.Asserts, e.Errors...
+}
+```
+
+`Run` behaves like `hurl --test` on one file, `[Options]` sections included, but prints nothing: each entry's request, response, asserts and errors are in the result, with secrets redacted, and `res.Captures` has the captured values to pass to the next file. Cancelling `ctx` aborts the request in flight. Reports, `--parallel`, `--repeat` and the other command-line features stay in the `hurl` command. See the [package documentation](https://pkg.go.dev/github.com/aviddiviner/go-hurl).
+
 ## Differences from Hurl
 
 The `.hurl` file format is fully supported. HTTP is done with Go's `net/http` instead of libcurl, and XPath with [antchfx/xpath](https://github.com/antchfx/xpath) instead of libxml2, so a few things differ.

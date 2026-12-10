@@ -122,6 +122,7 @@ Dropped flags are still **accepted**, but fail with a clear "not supported by go
 
 ```
 go-hurl/
+  hurl.go              package hurl: Go API to run a file in-process (not in Hurl)
   cmd/hurl/            main for hurl
   cmd/hurlfmt/         main for hurlfmt
   ast/                 hurl_core/ast: lossless AST (keeps whitespace and comments for hurlfmt)
@@ -143,7 +144,7 @@ go-hurl/
   bin/                 Hurl 8.1.0 test-server scripts, copied unmodified
 ```
 
-`ast` and `parser` are public; everything else is `internal/`.
+`ast`, `parser` and the root package `hurl` are public; everything else is `internal/`.
 
 ## Parser approach
 
